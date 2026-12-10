@@ -166,18 +166,24 @@ export interface DraftSummary {
   bans: string[];
 }
 
+/** Mirrors ClaudeStatus in ClaudeCodeOutput.cs: the player's own Claude Code. */
+export interface ClaudeStatusView {
+  /** ready, missing (not installed), signedOut, apiAccount (a Console sign-in), error. */
+  state: "ready" | "missing" | "signedOut" | "apiAccount" | "error";
+  version: string | null;
+  /** "pro", "max", ... or a cloud provider such as "bedrock". */
+  plan: string | null;
+  detail: string | null;
+}
+
 export interface AppConfigView {
-  hasApiKey: boolean;
-  /** A key was saved but cannot be decrypted here (another machine or Windows account). */
-  keyUnreadable: boolean;
-  /** Empty unless the key is organisation-level and needs the workspace header. */
-  workspaceId: string;
+  claude: ClaudeStatusView;
+  /** This launch removed an API key an older version had stored. */
+  keyRetired: boolean;
   model: string;
   shortlistModel: string;
   /** False: no ranking during pick phase, only the brief once you lock. */
   shortlistEnabled: boolean;
-  /** The newest model in each family ("opus", "sonnet", ...) the key can use. Empty when unknown. */
-  latestModels: Record<string, { id: string; name: string }>;
   primaryRole: Role;
   dataDragonVersion: string | null;
   /** The patch the enemy-role play rates describe, and where they came from ("feed", "cache", "bundled"). */

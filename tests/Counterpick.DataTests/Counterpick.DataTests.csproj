@@ -15,7 +15,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <!-- DPAPI for AppConfig; the app gets it from the Windows desktop framework. -->
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.12" />
   </ItemGroup>
 
   <ItemGroup>
@@ -26,6 +25,7 @@
     -->
     <Compile Include="..\..\src\Counterpick.App\Services\AppPaths.cs" />
     <Compile Include="..\..\src\Counterpick.App\Services\AppConfig.cs" />
+    <Compile Include="..\..\src\Counterpick.App\Services\ClaudeCodeOutput.cs" />
     <Compile Include="..\..\src\Counterpick.App\Services\Storage.cs" />
     <Compile Include="..\..\src\Counterpick.App\Services\BriefCache.cs" />
     <Compile Include="..\..\src\Counterpick.App\Services\BackupService.cs" />

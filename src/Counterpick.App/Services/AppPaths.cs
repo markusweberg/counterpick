@@ -4,8 +4,7 @@ namespace Counterpick.App.Services;
 
 /// <summary>
 /// Almost everything the app writes lives under %APPDATA%\Counterpick, never beside the
-/// exe and never in the repo. That keeps the API key out of git by construction and means
-/// a rebuild or a reinstall does not touch your notes.
+/// exe and never in the repo, so a rebuild or a reinstall does not touch your notes.
 ///
 /// The one exception is counterpick.db, which lives in Documents\Counterpick. Windows
 /// syncs Documents to OneDrive, so the live database - not just its snapshots - is
@@ -133,7 +132,7 @@ public static class AppPaths
         try { File.Delete(path); } catch (Exception) { /* leftovers are harmless */ }
     }
 
-    /// <summary>API key and preferences. Created on first run.</summary>
+    /// <summary>Preferences. Created on first run.</summary>
     public static string ConfigFile => Path.Combine(Root, "config.json");
 
     /// <summary>

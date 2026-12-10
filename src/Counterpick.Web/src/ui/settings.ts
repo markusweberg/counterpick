@@ -1,5 +1,5 @@
 /**
- * Settings: the API key, your role, which models to use, and the champion pool per role.
+ * Settings: your Claude Code status, your role, which models to use, and the champion pool per role.
  *
  * Pool edits write through immediately - there is no Save button to forget. Everything
  * here reads from the host; in a plain browser the pool editor still works against the
@@ -11,19 +11,18 @@ import { allChampions, champion } from "../champions";
 import { state } from "../state";
 import { ROLES } from "../types";
 import { esc, portrait } from "./atoms";
+import { claudeHelp, claudePill } from "./claude";
 
-/** Families, not versions: each runs on its newest model, looked up when the app starts. */
+/** Families, not versions: Claude Code runs each on its newest model. */
 const FAMILIES: [string, string][] = [
   ["sonnet", "Sonnet · fast"],
   ["opus", "Opus · strong"],
-  ["fable", "Fable · strongest, pricier"],
-  ["haiku", "Haiku · cheapest"],
+  ["fable", "Fable · strongest, uses your limits fastest"],
+  ["haiku", "Haiku · lightest"],
 ];
 
 function modelSelect(setting: "shortlistModel" | "model", current: string): string {
-  const latest = state.config?.latestModels ?? {};
-  const options: [string, string][] = FAMILIES.map(([family, label]) =>
-    [family, latest[family] ? `${label} (${latest[family]!.name})` : label]);
+  const options: [string, string][] = FAMILIES.map(([family, label]) => [family, label]);
   // A full id in config.json pins that exact model; show it as it is.
   if (!options.some(([id]) => id === current)) options.unshift([current, current]);
   return `<select class="field" data-setting="${setting}">
@@ -165,13 +164,11 @@ export function settingsView(): string {
     ? `<p class="flash ${s.flashError ? "bad" : "good"}">${esc(s.flash)}</p>`
     : "";
 
-  const keyStatus = !isHosted
+  const pill = claudePill(c?.claude);
+  const claudeStatus = !isHosted
     ? `<span class="pill warn">Browser preview</span>`
-    : c?.hasApiKey
-      ? `<span class="pill ok">Key set</span>`
-      : c?.keyUnreadable
-        ? `<span class="pill warn">Enter it again</span>`
-        : `<span class="pill warn">No key yet</span>`;
+    : `<span class="pill ${pill.tone}">${esc(pill.label)}</span>`;
+  const help = c && c.claude.state !== "ready" ? claudeHelp(c.claude) : null;
 
   const onRole = state.live && state.assignedRole
     ? ` Right now the client has you on ${state.assignedRole.toLowerCase()}${state.autofilled ? ", autofilled" : ""}.`
@@ -181,9 +178,9 @@ export function settingsView(): string {
       <div>
         <p class="eyebrow">Counterpick · this machine</p>
         <h2 class="page-title">Settings</h2>
-        <p class="subnote">The key lives in <code>%APPDATA%\\Counterpick\\config.json</code>, encrypted
-          to your Windows account; your pool and notes live in <code>Documents\\Counterpick</code>,
-          where OneDrive syncs them. Nothing is sent anywhere but the API.</p>
+        <p class="subnote">Settings live in <code>%APPDATA%\\Counterpick\\config.json</code>; your pool and notes
+          live in <code>Documents\\Counterpick</code>, where OneDrive syncs them. Nothing is sent anywhere but
+          to Claude, through your own Claude Code.</p>
       </div>
       <div class="bar-cta"><button class="ghost" data-act="back">← Back to draft</button></div>
     </div>
@@ -191,29 +188,16 @@ export function settingsView(): string {
 
     <div class="panels">
       <section class="panel">
-        <div class="panel-head"><h3>Anthropic API key</h3>${keyStatus}</div>
-        <form class="fieldrow" id="apiKeyForm">
-          <label for="apiKeyInput" hidden>API key</label>
-          <input id="apiKeyInput" class="field grow" name="apiKey" type="password" autocomplete="off" spellcheck="false"
-            placeholder="${c?.hasApiKey ? "•••••••• (paste a new key to replace it)" : "sk-ant-…"}">
-          <button type="submit" class="ghost">Save</button>
-          ${c?.hasApiKey ? `<button type="button" class="mini danger" data-act="key-clear">Remove</button>` : ""}
-        </form>
-        ${c?.keyUnreadable && !c?.hasApiKey
-          ? `<p class="subnote">A key was saved, but not by this Windows account on this machine, so it
-              cannot be read. Paste it again.</p>`
+        <div class="panel-head"><h3>Claude</h3>${claudeStatus}</div>
+        ${help ? `<p class="subnote"><strong>${help.title}.</strong> ${help.body}</p>` : ""}
+        <p class="subnote">Counterpick runs your own Claude Code${c?.claude.version ? ` (${esc(c.claude.version)})` : ""},
+          signed in to your own Claude plan. Every shortlist and brief counts against that plan's usage limits;
+          there is no key and no bill here. Signing in and out happens in Claude Code, never in this app.</p>
+        ${c?.keyRetired
+          ? `<p class="subnote">An API key this app stored before was removed from this PC. You can delete the key itself
+              at <code>console.anthropic.com</code>.</p>`
           : ""}
-        <p class="subnote">Your own key, billed to your own Anthropic account - about 10 cents a game.
-          Create one at <code>console.anthropic.com</code> and set a monthly spend limit on it there.
-          Never use a key someone else gave you. A key made inside a workspace needs nothing else.</p>
-        <form class="fieldrow" id="workspaceForm">
-          <label for="workspaceInput" hidden>Workspace id</label>
-          <input id="workspaceInput" class="field grow" name="workspaceId" type="text" autocomplete="off" spellcheck="false"
-            placeholder="Workspace id (wrkspc_…)" value="${esc(c?.workspaceId ?? "")}">
-          <button type="submit" class="ghost">Save</button>
-        </form>
-        <p class="subnote">Only for an organisation-level key. If the API answers "not scoped to a workspace",
-          paste the workspace id from the Console.</p>
+        <div class="fieldrow"><button type="button" class="ghost" data-act="claude-check">Check again</button></div>
       </section>
 
       <section class="panel">
@@ -236,7 +220,7 @@ export function settingsView(): string {
         <p class="subnote">${c?.shortlistEnabled === false
           ? "Draft tips are off: nothing is sent while you pick. Once you lock, the brief on your lane and the enemy team is written as usual - the only call a game makes."
           : "The shortlist has to land inside the pick timer and is redone as picks come in. The brief is read on the loading screen and can take its time. One-tricks can turn draft tips off and keep only the brief."}
-          Each family runs on its newest model, checked when the app starts.</p>
+          Claude Code runs each family on its newest model.</p>
       </section>
 
       ${poolPanel()}

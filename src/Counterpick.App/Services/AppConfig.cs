@@ -1,7 +1,6 @@
 using System.IO;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Counterpick.App.Services;
@@ -12,60 +11,23 @@ namespace Counterpick.App.Services;
 public sealed class AppConfig
 {
     /// <summary>
-    /// Anthropic API key, in memory only. Everyone who runs Counterpick brings their own key
-    /// and pays for their own calls; no build ever carries one. On disk it is written as
-    /// <see cref="ApiKeyProtected"/>, never in the clear.
+    /// Where claude.exe is, when it is not on PATH or in the native installer's folder.
+    /// Empty means look for it (see <see cref="ClaudeCode"/>). Also how tests point at a fake.
     /// </summary>
+    public string? ClaudePath { get; set; }
+
+    /// <summary>
+    /// Settings an API-key build wrote: ApiKeyProtected, the plain ApiKey before that, and
+    /// WorkspaceId. Counterpick runs the player's own Claude Code now and holds no key, so
+    /// <see cref="Load"/> rewrites the file without them rather than leave a dead key on disk.
+    /// </summary>
+    private static readonly string[] Retired = ["ApiKeyProtected", "ApiKey", "WorkspaceId"];
+
+    /// <summary>True for the run in which <see cref="Load"/> removed a stored API key.</summary>
     [JsonIgnore]
-    public string? ApiKey { get; set; }
-
-    /// <summary>
-    /// The key encrypted with Windows DPAPI for the current user: only this Windows account
-    /// on this machine can read it back. A config.json that leaks through a backup, a synced
-    /// folder or a copy to another PC carries a blob, not a key.
-    /// </summary>
-    public string? ApiKeyProtected
-    {
-        get => Protect(ApiKey);
-        set
-        {
-            if (string.IsNullOrEmpty(value)) return;
-            var key = Unprotect(value);
-            if (key is null) KeyUnreadable = true;
-            else ApiKey = key;
-        }
-    }
-
-    /// <summary>
-    /// A stored key that could not be decrypted - the config came from another machine or
-    /// another Windows account. The key is gone for good; Settings asks for it again.
-    /// </summary>
-    [JsonIgnore]
-    public bool KeyUnreadable { get; private set; }
-
-    /// <summary>
-    /// The plain-text key an older build wrote as "ApiKey". Read once, then the file is
-    /// rewritten encrypted by <see cref="Load"/>. Never written.
-    /// </summary>
-    [JsonPropertyName("ApiKey")]
-    public string? LegacyApiKey
-    {
-        get => null;
-        set
-        {
-            if (string.IsNullOrWhiteSpace(value)) return;
-            ApiKey ??= value;
-            _migrated = true;
-        }
-    }
+    public bool KeyRetired { get; private set; }
 
     private bool _migrated;
-
-    /// <summary>
-    /// Only needed for an organisation-level key, which the API refuses without an
-    /// <c>anthropic-workspace-id</c> header. A key created inside a workspace needs none.
-    /// </summary>
-    public string? WorkspaceId { get; set; }
 
     /// <summary>
     /// Model for the full matchup brief. Read on the loading screen, so it can afford the
@@ -104,29 +66,6 @@ public sealed class AppConfig
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    // Ties the blob to this app: another program running as the same user cannot decrypt
-    // it by calling DPAPI with no entropy. Not a secret, only a namespace.
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Counterpick.AnthropicApiKey.v1");
-
-    private static string? Protect(string? key) =>
-        string.IsNullOrEmpty(key)
-            ? null
-            : Convert.ToBase64String(ProtectedData.Protect(
-                Encoding.UTF8.GetBytes(key), Entropy, DataProtectionScope.CurrentUser));
-
-    private static string? Unprotect(string blob)
-    {
-        try
-        {
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(
-                Convert.FromBase64String(blob), Entropy, DataProtectionScope.CurrentUser));
-        }
-        catch (Exception ex) when (ex is CryptographicException or FormatException)
-        {
-            return null;
-        }
-    }
-
     public static AppConfig Load()
     {
         AppPaths.EnsureCreated();
@@ -139,13 +78,18 @@ public sealed class AppConfig
 
         try
         {
-            var config = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(AppPaths.ConfigFile), Json)
-                         ?? new AppConfig();
+            var text = File.ReadAllText(AppPaths.ConfigFile);
+            var config = JsonSerializer.Deserialize<AppConfig>(text, Json) ?? new AppConfig();
+            if (JsonNode.Parse(text) is JsonObject raw && Retired.Any(raw.ContainsKey))
+            {
+                config.KeyRetired = raw.ContainsKey("ApiKeyProtected") || raw.ContainsKey("ApiKey");
+                config._migrated = true;
+            }
             // Older builds stored exact ids from a fixed list. Those become their family, so
             // they follow new releases like a fresh install; a hand-typed id stays pinned.
             config.Model = config.ToFamily(config.Model);
             config.ShortlistModel = config.ToFamily(config.ShortlistModel);
-            // An older build left the key in the clear; the first load takes it off disk.
+            // Unknown properties are skipped on read, so saving drops the retired ones.
             if (config._migrated) config.Save();
             return config;
         }
@@ -177,6 +121,5 @@ public sealed class AppConfig
     {
         AppPaths.EnsureCreated();
         File.WriteAllText(AppPaths.ConfigFile, JsonSerializer.Serialize(this, Json));
-        KeyUnreadable = KeyUnreadable && ApiKey is null;
     }
 }

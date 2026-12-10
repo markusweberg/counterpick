@@ -98,7 +98,7 @@ export function topbar(): string {
           ? `<button class="step upd" data-act="update-restart"
                title="Version ${esc(state.update.available ?? "")} is downloaded. Restart to switch to it.">Update ready</button>`
           : ""}
-        <button class="step" data-act="settings" title="API key, role, models and pool"
+        <button class="step" data-act="settings" title="Claude, role, models and pool"
           aria-current="${state.screen === "settings"}">Settings</button>
         <button class="step" data-act="data" title="Notes, backups and export"
           aria-current="${state.screen === "data"}">Data</button>

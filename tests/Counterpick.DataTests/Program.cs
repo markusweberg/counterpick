@@ -688,34 +688,72 @@ stranger["activePlayer"]!["summonerName"] = "Somebody";
 Check("not finding yourself in the list yields nothing", LiveGameMapper.Map(stranger, catalog) is null);
 Check("an empty payload yields nothing", LiveGameMapper.Map(System.Text.Json.Nodes.JsonNode.Parse("{}"), catalog) is null);
 
-// ── API key: encrypted at rest ───────────────────────────────────────────
-// Everyone brings their own key, and config.json must never hold it in the clear.
-Console.WriteLine("\nconfig. the API key on disk");
-const string fakeKey = "sk-ant-test-0123456789abcdef";
-var keyed = AppConfig.Load();
-keyed.ApiKey = fakeKey;
-keyed.Save();
-var onDisk = File.ReadAllText(AppPaths.ConfigFile);
-Check("the key is not written in the clear", !onDisk.Contains(fakeKey));
-Check("an encrypted blob is written instead", onDisk.Contains("\"ApiKeyProtected\""));
-Check("no plain ApiKey field is written", !onDisk.Contains("\"ApiKey\""));
-var reloaded = AppConfig.Load();
-Check("the key reads back on the same account", reloaded.ApiKey == fakeKey && !reloaded.KeyUnreadable);
+// ── config: the API key is retired ───────────────────────────────────────
+// Counterpick runs the player's own Claude Code now. A key an older build stored must
+// not linger on disk, and nothing about a key is ever written again.
+Console.WriteLine("\nconfig. retiring the stored API key");
+File.WriteAllText(AppPaths.ConfigFile, """{ "ApiKeyProtected": "AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA", "WorkspaceId": "wrkspc_x", "PrimaryRole": "Jungle", "Model": "opus" }""");
+var retired = AppConfig.Load();
+var afterRetire = File.ReadAllText(AppPaths.ConfigFile);
+Check("an encrypted key from an older build is noticed", retired.KeyRetired);
+Check("and the file is rewritten without it or the workspace id",
+      !afterRetire.Contains("ApiKeyProtected") && !afterRetire.Contains("WorkspaceId"), afterRetire);
+Check("the other settings survive", retired.PrimaryRole == "Jungle" && retired.Model == "opus");
+Check("the next load has nothing to retire", !AppConfig.Load().KeyRetired);
 
-File.WriteAllText(AppPaths.ConfigFile, $$"""{ "ApiKey": "{{fakeKey}}", "PrimaryRole": "Mid" }""");
-var migrated = AppConfig.Load();
-var afterMigration = File.ReadAllText(AppPaths.ConfigFile);
-Check("a plain key from an older build is read", migrated.ApiKey == fakeKey && migrated.PrimaryRole == "Mid");
-Check("and the file is rewritten without it", !afterMigration.Contains(fakeKey) && afterMigration.Contains("\"ApiKeyProtected\""));
+File.WriteAllText(AppPaths.ConfigFile, """{ "ApiKey": "sk-ant-test-0123456789abcdef", "PrimaryRole": "Mid" }""");
+var plain = AppConfig.Load();
+Check("a plain key from an even older build is removed too",
+      plain.KeyRetired && !File.ReadAllText(AppPaths.ConfigFile).Contains("sk-ant-") && plain.PrimaryRole == "Mid");
 
-File.WriteAllText(AppPaths.ConfigFile, """{ "ApiKeyProtected": "AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA", "PrimaryRole": "Jungle" }""");
-var foreign = AppConfig.Load();
-Check("a blob from another machine yields no key and says so",
-      foreign.ApiKey is null && foreign.KeyUnreadable && foreign.PrimaryRole == "Jungle");
+// ── Claude Code output ───────────────────────────────────────────────────
+// Shapes captured from claude 2.1.289 and 2.1.341 in the Phase 0 spike.
+Console.WriteLine("\nclaude code. reading what the CLI prints");
+Check("the version is the first token", ClaudeCodeOutput.ParseVersion("2.1.341 (Claude Code)\n") == "2.1.341");
+Check("noise is not a version", ClaudeCodeOutput.ParseVersion("command not found") is null);
 
-migrated.ApiKey = null;
-migrated.Save();
-Check("removing the key removes the blob", !File.ReadAllText(AppPaths.ConfigFile).Contains("ApiKeyProtected"));
+ClaudeStatus St(string json) => ClaudeCodeOutput.ParseStatus(json, "2.1.341");
+Check("a Claude plan sign-in is ready",
+      St("""{ "loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "pro", "email": "x@y" }""") is { State: "ready", Plan: "pro" });
+Check("signed out is signed out",
+      St("""{ "loggedIn": false, "authMethod": "none", "apiProvider": "firstParty" }""").State == "signedOut");
+Check("a Console account is not accepted: it would bill an API account",
+      St("""{ "loggedIn": true, "authMethod": "console", "apiProvider": "firstParty" }""").State == "apiAccount");
+Check("an employer's cloud provider is ready",
+      St("""{ "loggedIn": false, "authMethod": "none", "apiProvider": "bedrock" }""") is { State: "ready", Plan: "bedrock" });
+Check("unreadable status is an error, not signed out", St("Error: boom").State == "error");
+Check("the email is never carried", !St("""{ "loggedIn": true, "authMethod": "claude.ai", "email": "x@y" }""").ToString().Contains("x@y"));
+
+const string okRun = """
+    { "type": "result", "subtype": "success", "is_error": false, "num_turns": 2, "duration_ms": 10260, "duration_api_ms": 9800,
+      "result": "{\"a\":1}", "structured_output": { "recommendations": [] }, "total_cost_usd": 0.028,
+      "usage": { "input_tokens": 2, "output_tokens": 1236, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 3924 },
+      "modelUsage": { "claude-sonnet-5-5": { "inputTokens": 2 } } }
+    """;
+var ok = ClaudeCodeOutput.ParseResult(0, okRun, "");
+Check("a good run yields the structured answer", ok.Json.Contains("recommendations") && ok.Model == "claude-sonnet-5-5");
+Check("and a trace line with timing and tokens", ok.Trace.Contains("took=10260ms") && ok.Trace.Contains("out=1236"), ok.Trace);
+
+string? Fails(int exit, string stdout, string stderr = "")
+{
+    try { ClaudeCodeOutput.ParseResult(exit, stdout, stderr); return null; }
+    catch (InvalidOperationException ex) { return ex.GetType().Name + ": " + ex.Message; }
+}
+Check("an auth failure dressed as subtype success is a failure",
+      Fails(1, """{ "subtype": "success", "is_error": true, "result": "Failed to authenticate: OAuth session expired and could not be refreshed" }""")
+          ?.StartsWith("NotSignedIn") == true);
+Check("signed out is recognised by api_error",
+      Fails(1, """{ "subtype": "success", "is_error": true, "api_error": "no_credential", "result": "Not logged in · Please run /login" }""")
+          ?.StartsWith("NotSignedIn") == true);
+Check("a busy token refresh is transient",
+      Fails(1, """{ "is_error": true, "result": "Failed to refresh OAuth token: another Claude Code process is refreshing it or exited mid-refresh." }""")
+          ?.StartsWith("Transient") == true);
+Check("a bad flag with no JSON reports stderr",
+      Fails(1, "", "Error: --json-schema is not valid JSON: JSON Parse error: Expected '}'\n")?.Contains("--json-schema is not valid JSON") == true);
+Check("success without structured_output is a failure",
+      Fails(0, """{ "subtype": "success", "is_error": false, "result": "I can't help with that." }""") is not null);
+Check("any other error shows Claude Code's own words",
+      Fails(1, """{ "is_error": true, "result": "You've reached your usage limit." }""")?.Contains("usage limit") == true);
 
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 try { Directory.Delete(sandbox, recursive: true); } catch { /* sqlite may still hold handles */ }

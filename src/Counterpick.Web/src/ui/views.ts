@@ -8,6 +8,7 @@ import {
 import { availablePool, scoringBlocker, tipsOff } from "../session";
 import type { NoteRecord, Recommendation } from "../types";
 import { esc, portrait, recordLabel, rich, VERDICT_CLASS, VERDICT_COLOR } from "./atoms";
+import { claudeHelp } from "./claude";
 
 /* ── draft ───────────────────────────────────────────────────────────── */
 
@@ -188,10 +189,10 @@ export function draftView(): string {
   const blocker = isHosted ? scoringBlocker() : null;
   let body: string;
 
-  if (blocker === "key") {
-    body = notice("Add your Anthropic API key",
-      "Recommendations and briefs come from Claude, on your own key and your own Anthropic account. It is stored on this machine only, encrypted to your Windows account.",
-      `<button class="ghost" data-act="settings">Open settings</button>`);
+  if (blocker === "claude") {
+    const help = claudeHelp(state.config?.claude);
+    body = notice(help.title, help.body,
+      `<button class="ghost" data-act="claude-check">Check again</button>`);
   } else if (blocker === "pool") {
     const lane = state.role.toLowerCase();
     body = state.poolLoading

@@ -29,6 +29,7 @@ public sealed class Bridge
     private readonly BriefCache _briefs;
     private readonly ChampionCatalog _catalog;
     private readonly LcuWatcher _watcher;
+    private readonly ClaudeCode _cli;
     private readonly ClaudeClient _claude;
     private readonly RoleRates _rates;
     private readonly UpdateService _updates;
@@ -40,7 +41,7 @@ public sealed class Bridge
     };
 
     public Bridge(WebView2 web, Storage storage, AppConfig config, BackupService backups,
-                  BriefCache briefs, ChampionCatalog catalog, LcuWatcher watcher, ClaudeClient claude,
+                  BriefCache briefs, ChampionCatalog catalog, LcuWatcher watcher, ClaudeCode cli, ClaudeClient claude,
                   RoleRates rates, UpdateService updates)
     {
         _web = web;
@@ -50,6 +51,7 @@ public sealed class Bridge
         _briefs = briefs;
         _catalog = catalog;
         _watcher = watcher;
+        _cli = cli;
         _claude = claude;
         _rates = rates;
         _updates = updates;
@@ -100,13 +102,8 @@ public sealed class Bridge
         // ── settings ────────────────────────────────────────────────────
         "config.get" => ConfigViewAsync(),
 
-        "config.setApiKey" => Run(() =>
-        {
-            var key = Str(p, "apiKey")?.Trim();
-            _config.ApiKey = string.IsNullOrEmpty(key) ? null : key;
-            _config.Save();
-            _claude.ForgetModels();
-        }),
+        // After the player installs or signs in to Claude Code outside the app.
+        "claude.check" => ClaudeCheckAsync(),
 
         "config.set" => Run(() =>
         {
@@ -114,11 +111,6 @@ public sealed class Bridge
             if (Str(p, "model") is { } model) _config.Model = model;
             if (Str(p, "shortlistModel") is { } fast) _config.ShortlistModel = fast;
             if (Str(p, "shortlistEnabled") is { } tips) _config.ShortlistEnabled = tips == "true";
-            if (p?["workspaceId"] is not null)
-            {
-                var ws = Str(p, "workspaceId")?.Trim();
-                _config.WorkspaceId = string.IsNullOrEmpty(ws) ? null : ws;
-            }
             _config.Save();
         }),
 
@@ -244,12 +236,16 @@ public sealed class Bridge
 
     // ── settings ─────────────────────────────────────────────────────────
 
-    private async Task<object> ConfigViewAsync() => new
+    private async Task<object?> ClaudeCheckAsync()
     {
-        latestModels = await _claude.LatestModelsAsync(),
-        hasApiKey = _claude.HasApiKey,
-        keyUnreadable = _config.KeyUnreadable,
-        workspaceId = _config.WorkspaceId ?? "",
+        await _cli.StatusAsync(refresh: true);
+        return await ConfigViewAsync();
+    }
+
+    private async Task<object?> ConfigViewAsync() => new
+    {
+        claude = await _cli.StatusAsync(),
+        keyRetired = _config.KeyRetired,
         model = _config.Model,
         shortlistModel = _config.ShortlistModel,
         shortlistEnabled = _config.ShortlistEnabled,

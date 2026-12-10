@@ -97,6 +97,17 @@ export async function loadCatalog(): Promise<void> {
   if (res) setCatalog(res.champions);
 }
 
+/**
+ * Re-check Claude Code after the player installed it or signed in outside the app, and
+ * score the draft straight away if that unblocked it.
+ */
+export async function checkClaude(): Promise<AppConfigView> {
+  state.config = await call<AppConfigView>("claude.check");
+  state.scoredFor = null;
+  void rescore();
+  return state.config;
+}
+
 export async function reloadConfig(): Promise<void> {
   state.config = await callOr<AppConfigView | null>("config.get", state.config);
 }
@@ -384,8 +395,8 @@ export function tipsOff(): boolean {
 }
 
 /** Why scoring cannot run right now, or null if it can. */
-export function scoringBlocker(): "key" | "pool" | "enemy" | null {
-  if (!state.config?.hasApiKey) return "key";
+export function scoringBlocker(): "claude" | "pool" | "enemy" | null {
+  if (state.config?.claude.state !== "ready") return "claude";
   if (state.poolLoading || availablePool().length === 0) return "pool";
   if (picks("enemy").length === 0) return "enemy";
   return null;
@@ -445,6 +456,9 @@ export async function rescore(force = false): Promise<void> {
     if (state.scoredFor !== fp) return;
     state.scoring = "error";
     state.scoringError = e instanceof Error ? e.message : String(e);
+    // A failure on sign-in clears the host's cached status; this picks that up, so the
+    // screen says how to sign in rather than showing a bare error.
+    await reloadConfig();
   }
   rerender();
 }

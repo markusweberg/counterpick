@@ -1,7 +1,4 @@
 using System.Text.Json;
-using Anthropic;
-using Anthropic.Models.Messages;
-using Anthropic.Models.Models;
 
 namespace Counterpick.App.Services;
 
@@ -47,9 +44,6 @@ public sealed record ShortlistResult(List<ShortlistEntry> Recommendations, List<
 public sealed record LaneBeat(string Mark, string Text);
 public sealed record SetupDto(string Keystone, string Secondary, string Summoners, string First);
 
-/// <summary>A family's newest model, as the Models API names it.</summary>
-public sealed record ModelChoice(string Id, string Name);
-
 /// <summary>Mirrors Brief in types.ts exactly, so the response drops straight into the view.</summary>
 public sealed record BriefDto(
     string Headline,
@@ -75,6 +69,7 @@ public sealed record BriefDto(
 public sealed class ClaudeClient
 {
     private readonly AppConfig _config;
+    private readonly ClaudeCode _cli;
 
     private static readonly JsonSerializerOptions Wire = new()
     {
@@ -83,80 +78,23 @@ public sealed class ClaudeClient
         WriteIndented = false
     };
 
-    public ClaudeClient(AppConfig config)
+    /// <summary>The shortlist has to land inside a 27-second pick timer; Sonnet took about 11 s in testing.</summary>
+    private static readonly TimeSpan ShortlistTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>Opus took about 32 s for a brief in testing; read on the loading screen, so it can wait.</summary>
+    private static readonly TimeSpan BriefTimeout = TimeSpan.FromSeconds(120);
+
+    public ClaudeClient(AppConfig config, ClaudeCode cli)
     {
         _config = config;
+        _cli = cli;
     }
 
-    public bool HasApiKey => !string.IsNullOrWhiteSpace(_config.ApiKey);
-
     /// <summary>
-    /// The model settings Counterpick offers: a family, always run on its newest model.
-    /// A full model id in the config instead pins that exact model.
+    /// The model settings Counterpick offers: a family, which Claude Code runs on its newest
+    /// model. A full model id in the config instead pins that exact model.
     /// </summary>
     public static readonly string[] Families = ["opus", "sonnet", "haiku", "fable"];
-
-    // Only for when the Models API cannot be reached. Stale ids here cost nothing while it can.
-    private static readonly Dictionary<string, string> Fallback = new()
-    {
-        ["opus"] = "claude-opus-5-5",
-        ["sonnet"] = "claude-sonnet-5",
-        ["haiku"] = "claude-haiku-4-5",
-        ["fable"] = "claude-fable-5-1"
-    };
-
-    private IReadOnlyDictionary<string, ModelChoice>? _latest;
-
-    /// <summary>
-    /// The newest model in each family this key can use, looked up once per run: a model
-    /// released tomorrow is picked up on the next start, with no new build.
-    /// Empty when there is no key or the lookup failed; <see cref="ResolveAsync"/> falls back.
-    /// </summary>
-    public async Task<IReadOnlyDictionary<string, ModelChoice>> LatestModelsAsync(CancellationToken ct = default)
-    {
-        if (_latest is not null) return _latest;
-        if (!HasApiKey) return new Dictionary<string, ModelChoice>();
-        try
-        {
-            var page = await Client().Models.List(new ModelListParams { Limit = 1000 }, ct);
-            var latest = new Dictionary<string, ModelChoice>();
-            foreach (var m in page.Items.OrderByDescending(m => m.CreatedAt))
-                foreach (var family in Families)
-                    if (m.ID.StartsWith($"claude-{family}-") && !latest.ContainsKey(family))
-                        latest[family] = new ModelChoice(m.ID, m.DisplayName);
-            Trace.Write("claude", $"newest models: {string.Join(", ", latest.Select(kv => $"{kv.Key}={kv.Value.Id}"))}");
-            return _latest = latest;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Not cached: the next call tries again, and until then the fallback ids serve.
-            Trace.Write("claude", $"model lookup failed, using built-in ids: {ex.Message}");
-            return new Dictionary<string, ModelChoice>();
-        }
-    }
-
-    /// <summary>A new key may see different models; look them up again.</summary>
-    public void ForgetModels() => _latest = null;
-
-    /// <summary>The model id to send for a setting: a family's newest, or a pinned id as is.</summary>
-    public async Task<string> ResolveAsync(string setting, CancellationToken ct = default)
-    {
-        if (!Fallback.TryGetValue(setting, out var fallback)) return setting;
-        var latest = await LatestModelsAsync(ct);
-        return latest.TryGetValue(setting, out var m) ? m.Id : fallback;
-    }
-
-    private IAnthropicClient Client()
-    {
-        if (!HasApiKey) throw new InvalidOperationException("No API key set. Add one under Settings.");
-        var headers = new Dictionary<string, string>();
-        if (!string.IsNullOrWhiteSpace(_config.WorkspaceId))
-            headers["anthropic-workspace-id"] = _config.WorkspaceId.Trim();
-        var client = new AnthropicClient { ApiKey = _config.ApiKey };
-        return headers.Count == 0
-            ? client
-            : client.WithOptions(o => { o.ExtraHeaders = headers; return o; });
-    }
 
     /// <summary>
     /// Rank the whole pool against the current draft, and the open field alongside it.
@@ -176,7 +114,7 @@ public sealed class ClaudeClient
         if (pool.Count == 0) throw new InvalidOperationException("Your pool is empty. Add champions under Settings.");
 
         var context = JsonSerializer.Serialize(new { draft, pool, openPool }, Wire);
-        var text = await Complete(_config.ShortlistModel, Effort.Low, 6144, ShortlistSystem, ShortlistSchema,
+        var text = await Complete(_config.ShortlistModel, "low", "shortlist", ShortlistTimeout, ShortlistSystem, ShortlistSchema,
             $"Rank my pool for this draft. Score and explain every champion in `pool`, then name the best picks in `openPool`.\n\n```json\n{context}\n```", ct);
 
         var parsed = JsonSerializer.Deserialize<ShortlistResponse>(text, Wire)
@@ -217,54 +155,21 @@ public sealed class ClaudeClient
                                            CancellationToken ct = default)
     {
         var context = JsonSerializer.Serialize(new { draft, me, opponent }, Wire);
-        var text = await Complete(_config.Model, Effort.Medium, 8192, BriefSystem, BriefSchema,
+        var text = await Complete(_config.Model, "medium", "brief", BriefTimeout, BriefSystem, BriefSchema,
             $"Write the brief for {me.Name} into {opponent.Name} in {draft.Role}.\n\n```json\n{context}\n```", ct);
 
         return JsonSerializer.Deserialize<BriefDto>(text, Wire)
                ?? throw new InvalidOperationException("Claude returned an empty brief.");
     }
 
-    private async Task<string> Complete(string model, Effort effort, long maxTokens, string system,
-                                        string schemaJson, string user, CancellationToken ct)
+    private async Task<string> Complete(string model, string effort, string promptName, TimeSpan timeout,
+                                        string system, string schemaJson, string user, CancellationToken ct)
     {
-        var client = Client();
-        model = await ResolveAsync(model, ct);
-        var response = await client.Messages.Create(new MessageCreateParams
-        {
-            Model = model,
-            MaxTokens = maxTokens,
-            // Stable prompt first so it caches; the volatile draft goes in the user turn.
-            System = new List<TextBlockParam>
-            {
-                new() { Text = system, CacheControl = new CacheControlEphemeral() }
-            },
-            Messages = [new() { Role = Role.User, Content = user }],
-            OutputConfig = new OutputConfig
-            {
-                // Haiku 4.5 rejects effort outright. Everything newer takes it, and Opus 5.5
-                // would otherwise drop to its own lower default.
-                Effort = model.StartsWith("claude-haiku-4-5") ? null : effort,
-                Format = new JsonOutputFormat { Schema = SchemaDictionary(schemaJson) }
-            }
-        }, ct);
-
-        Trace.Write("claude", $"{model} stop={response.StopReason} in={response.Usage.InputTokens} out={response.Usage.OutputTokens} " +
-                              $"cacheRead={response.Usage.CacheReadInputTokens} cacheWrite={response.Usage.CacheCreationInputTokens}");
-
-        if (response.StopReason?.ToString() == "refusal")
-            throw new InvalidOperationException("Claude declined that request.");
-        if (response.StopReason?.ToString() == "max_tokens")
-            throw new InvalidOperationException("Claude's answer was cut off. Try again.");
-
-        var text = string.Concat(response.Content.Select(b => b.Value).OfType<TextBlock>().Select(t => t.Text));
-        if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("Claude returned no text.");
-        return text;
-    }
-
-    private static Dictionary<string, JsonElement> SchemaDictionary(string schemaJson)
-    {
-        using var doc = JsonDocument.Parse(schemaJson);
-        return doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
+        // Minified so the schema is one short command-line argument.
+        var schema = JsonSerializer.Serialize(JsonDocument.Parse(schemaJson).RootElement);
+        var reply = await _cli.AskAsync(model, effort, promptName, system, schema, user, timeout, ct);
+        Trace.Write("claude", reply.Trace);
+        return reply.Json;
     }
 
     private static string NormaliseVerdict(string? v) => v?.Trim().ToLowerInvariant() switch

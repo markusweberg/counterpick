@@ -6,7 +6,7 @@ import {
   addNote, emptyDataState, emptySettingsState, laneOpponent, state,
 } from "./state";
 import {
-  availablePool, bindRender, boot, changeRole, ensureBrief, loadPool, lockIn, newDraft, reloadConfig, rescore,
+  availablePool, bindRender, boot, checkClaude, changeRole, ensureBrief, loadPool, lockIn, newDraft, reloadConfig, rescore,
   scheduleRescore, timerRemaining, userAssignedRole,
 } from "./session";
 import type { Phase, Role } from "./types";
@@ -361,11 +361,10 @@ app.addEventListener("click", (e) => {
         s.poolDraft = s.poolDraft.includes(key) ? s.poolDraft.filter((k) => k !== key) : [...s.poolDraft, key];
         refreshPool();
         return void savePoolDraft();
-      case "key-clear":
+      case "claude-check":
         return void settingsAction(async () => {
-          await call("config.setApiKey", { apiKey: "" });
-          await reloadConfig();
-          return "API key removed.";
+          const c = await checkClaude();
+          return c.claude.state === "ready" ? "Claude Code is ready." : null;
         });
       case "clear-briefs":
         s.confirmClear = true;
@@ -417,6 +416,9 @@ app.addEventListener("click", (e) => {
       if (state.picked && foe) void ensureBrief(state.picked, foe);
       return;
     }
+    case "claude-check":
+      void checkClaude().then(() => render(), (e) => console.error(e));
+      return;
     case "reset-roles":
       state.draft.enemyRoles = { Darius: "Top", Nidalee: "Jungle" };
       break;
@@ -470,32 +472,6 @@ app.addEventListener("input", (e) => {
 
 app.addEventListener("submit", (e) => {
   const form = e.target as HTMLFormElement;
-
-  if (form.id === "apiKeyForm") {
-    e.preventDefault();
-    const input = form.elements.namedItem("apiKey") as HTMLInputElement;
-    const apiKey = input.value.trim();
-    if (!apiKey) return;
-    void settingsAction(async () => {
-      await call("config.setApiKey", { apiKey });
-      await reloadConfig();
-      state.scoredFor = null;
-      return "API key saved.";
-    });
-    return;
-  }
-
-  if (form.id === "workspaceForm") {
-    e.preventDefault();
-    const workspaceId = (form.elements.namedItem("workspaceId") as HTMLInputElement).value.trim();
-    void settingsAction(async () => {
-      await call("config.set", { workspaceId });
-      await reloadConfig();
-      state.scoredFor = null;
-      return workspaceId ? "Workspace id saved." : "Workspace id cleared.";
-    });
-    return;
-  }
 
   const editId = form.dataset?.editId;
   if (editId) {

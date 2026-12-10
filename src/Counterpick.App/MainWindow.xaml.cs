@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private readonly BackupService _backups;
     private readonly ChampionCatalog _catalog = new();
     private readonly RoleRates _rates = new();
+    private readonly ClaudeCode _cli;
     private readonly ClaudeClient _claude;
     private LcuWatcher? _watcher;
     private Bridge? _bridge;
@@ -52,7 +53,8 @@ public partial class MainWindow : Window
         _briefs = new BriefCache();
         _briefs.EnsureSchema();
 
-        _claude = new ClaudeClient(_config);
+        _cli = new ClaudeCode(_config);
+        _claude = new ClaudeClient(_config, _cli);
 
         // A fresh install with an empty database pulls the OneDrive mirror back in.
         // Nothing local to lose, so no need to ask - and nothing to lose either if the
@@ -129,7 +131,7 @@ public partial class MainWindow : Window
         // constructor takes the watcher, so the watcher gets a forwarding lambda.
         _watcher = new LcuWatcher(_catalog, (name, payload) => _bridge?.Emit(name, payload));
         var updates = new UpdateService(_config, (name, payload) => _bridge?.Emit(name, payload));
-        _bridge = new Bridge(Web, _storage, _config, _backups, _briefs, _catalog, _watcher, _claude, _rates, updates);
+        _bridge = new Bridge(Web, _storage, _config, _backups, _briefs, _catalog, _watcher, _cli, _claude, _rates, updates);
         _watcher.Start();
 
         // Fetch a newer version in the background so it is a one-click restart by the
