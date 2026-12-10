@@ -170,7 +170,8 @@ async function openData(): Promise<void> {
 async function openSettings(): Promise<void> {
   state.screen = "settings";
   state.settings = emptySettingsState(state.role);
-  await loadPoolDraft();
+  // Fresh Claude status and last runs: both change while you are on the draft screen.
+  await Promise.all([loadPoolDraft(), reloadConfig()]);
   render();
 }
 

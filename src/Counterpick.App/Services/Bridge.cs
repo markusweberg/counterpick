@@ -253,6 +253,9 @@ public sealed class Bridge
     private async Task<object?> ConfigViewAsync() => new
     {
         claude = await _cli.StatusAsync(),
+        lastRuns = _claude.LastRuns.ToDictionary(
+            kv => kv.Key,
+            kv => new { model = kv.Value.Model, ms = kv.Value.Ms, at = kv.Value.At.ToString("o") }),
         keyRetired = _config.KeyRetired,
         model = _config.Model,
         shortlistModel = _config.ShortlistModel,

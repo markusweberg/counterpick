@@ -180,6 +180,8 @@ export interface AppConfigView {
   claude: ClaudeStatusView;
   /** This launch removed an API key an older version had stored. */
   keyRetired: boolean;
+  /** The last successful call per task this session: which model ran it and how long it took. */
+  lastRuns: Partial<Record<"shortlist" | "brief", { model: string; ms: number; at: string }>>;
   model: string;
   shortlistModel: string;
   /** False: no ranking during pick phase, only the brief once you lock. */

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace Counterpick.App.Services;
@@ -26,6 +28,9 @@ public sealed record Candidate(
     IReadOnlyList<string> Notes,
     int Wins,
     int Losses);
+
+/// <summary>The last successful call for one task ("shortlist" or "brief"), for Settings.</summary>
+public sealed record TaskRun(string Model, long Ms, DateTimeOffset At);
 
 /// <summary>Mirrors Recommendation in types.ts, minus the brief, which is a separate call.</summary>
 public sealed record ShortlistEntry(string ChampionKey, int Score, string Verdict, string Why, List<string> Hints);
@@ -95,6 +100,11 @@ public sealed class ClaudeClient
     /// model. A full model id in the config instead pins that exact model.
     /// </summary>
     public static readonly string[] Families = ["opus", "sonnet", "haiku", "fable"];
+
+    private readonly ConcurrentDictionary<string, TaskRun> _lastRuns = new();
+
+    /// <summary>Which model each task last ran on and how long it took, this session.</summary>
+    public IReadOnlyDictionary<string, TaskRun> LastRuns => _lastRuns;
 
     /// <summary>
     /// Rank the whole pool against the current draft, and the open field alongside it.
@@ -167,7 +177,9 @@ public sealed class ClaudeClient
     {
         // Minified so the schema is one short command-line argument.
         var schema = JsonSerializer.Serialize(JsonDocument.Parse(schemaJson).RootElement);
+        var clock = Stopwatch.StartNew();
         var reply = await _cli.AskAsync(model, effort, promptName, system, schema, user, timeout, ct);
+        _lastRuns[promptName] = new TaskRun(reply.Model ?? model, clock.ElapsedMilliseconds, DateTimeOffset.Now);
         Trace.Write("claude", reply.Trace);
         return reply.Json;
     }

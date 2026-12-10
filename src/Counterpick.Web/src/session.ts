@@ -6,6 +6,7 @@
 
 import { call, callOr, isHosted, on } from "./bridge";
 import { setCatalog } from "./champions";
+import { PREVIEW_CONFIG } from "./data/scenario";
 import { fetchCatalog } from "./ddragon";
 import {
   assignRole, emptyDraft, LANE_SETTLED, laneOpponent, laneSettled, noteKey, roleFixed, setRole, state,
@@ -26,7 +27,9 @@ export function bindRender(fn: () => void): void {
 /** Load config, pool and catalog, then attach to whatever the client is doing. */
 export async function boot(): Promise<void> {
   if (!isHosted) {
-    // Browser preview: no host, but the real champion list is still worth having.
+    // Browser preview: no host, but the real champion list is still worth having, and a
+    // sample config lets Settings be styled.
+    state.config = PREVIEW_CONFIG;
     await loadCatalog();
     rerender();
     return;

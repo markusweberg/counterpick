@@ -12,7 +12,7 @@ const TERMINAL = "Open a terminal, run <code>claude</code>, type <code>/login</c
 /** Short status for a pill. */
 export function claudePill(c: ClaudeStatusView | undefined): { label: string; tone: "ok" | "warn" } {
   switch (c?.state) {
-    case "ready": return { label: c.plan ? `Ready · ${c.plan}` : "Ready", tone: "ok" };
+    case "ready": return { label: "Ready", tone: "ok" };
     case "signedOut": return { label: "Not signed in", tone: "warn" };
     case "apiAccount": return { label: "API account", tone: "warn" };
     case "missing": return { label: "Not installed", tone: "warn" };

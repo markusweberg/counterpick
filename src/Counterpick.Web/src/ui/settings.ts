@@ -13,21 +13,123 @@ import { ROLES } from "../types";
 import { esc, portrait } from "./atoms";
 import { claudeHelp, claudePill } from "./claude";
 
-/** Families, not versions: Claude Code runs each on its newest model. */
-const FAMILIES: [string, string][] = [
-  ["sonnet", "Sonnet · fast"],
-  ["opus", "Opus · strong"],
-  ["fable", "Fable · strongest, uses your limits fastest"],
-  ["haiku", "Haiku · lightest"],
-];
+/* ── Claude ──────────────────────────────────────────────────────────── */
 
-function modelSelect(setting: "shortlistModel" | "model", current: string): string {
-  const options: [string, string][] = FAMILIES.map(([family, label]) => [family, label]);
+type Task = "shortlist" | "brief";
+
+/** Families, not versions: Claude Code runs each on its newest model. */
+const FAMILIES: Record<string, string> = {
+  sonnet: "Sonnet",
+  opus: "Opus",
+  fable: "Fable",
+  haiku: "Haiku",
+};
+
+/**
+ * What each family is like for each job, from the 2026-12-10 timings on a Pro plan
+ * (docs/CLAUDE-CODE-MIGRATION.md): Sonnet ranked a pool in about 11 s, Haiku was no
+ * faster (6 to 22 s), Opus wrote a brief in about 30 s.
+ */
+const HINTS: Record<Task, Record<string, string>> = {
+  shortlist: {
+    sonnet: "fast and steady, about 11 s · recommended",
+    haiku: "lightest on your limits, not faster",
+    opus: "sharper reads, may miss the pick timer",
+    fable: "strongest, slowest, risks the pick timer",
+  },
+  brief: {
+    opus: "thorough, about 30 s · recommended",
+    sonnet: "quicker and lighter, a little less depth",
+    fable: "strongest, slowest, heaviest on your limits",
+    haiku: "lightest on your limits, thinnest brief",
+  },
+};
+
+const TASKS: Record<Task, { setting: "shortlistModel" | "model"; title: string; when: string; budget: string }> = {
+  shortlist: {
+    setting: "shortlistModel",
+    title: "Draft tips",
+    when: "During the pick",
+    budget: "Ranks your pool, plus the best picks in your role, against the draft, again as each enemy pick lands. Has to land inside the 27-second pick timer.",
+  },
+  brief: {
+    setting: "model",
+    title: "Matchup brief",
+    when: "When you lock in",
+    budget: "Lane plan, kill windows, jungle and comp notes, and the setup, cached per matchup. Read on the loading screen, so it can take its time.",
+  },
+};
+
+function modelSelect(task: Task, current: string): string {
+  // Recommended first, then the rest in the order that matters for this job.
+  const options: [string, string][] = Object.keys(HINTS[task]).map((id) => [id, `${FAMILIES[id]} · ${HINTS[task][id]}`]);
   // A full id in config.json pins that exact model; show it as it is.
-  if (!options.some(([id]) => id === current)) options.unshift([current, current]);
-  return `<select class="field" data-setting="${setting}">
+  if (!options.some(([id]) => id === current)) options.unshift([current, `${current} · pinned`]);
+  return `<select class="field" data-setting="${TASKS[task].setting}" aria-label="Model for ${TASKS[task].title.toLowerCase()}">
     ${options.map(([id, label]) => `<option value="${esc(id)}" ${id === current ? "selected" : ""}>${esc(label)}</option>`).join("")}
   </select>`;
+}
+
+function lastRun(task: Task): string {
+  const run = state.config?.lastRuns?.[task];
+  if (!run) return `<span class="task-last">Not run yet this session</span>`;
+  const at = new Date(run.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return `<span class="task-last">Last run <strong>${esc(run.model)}</strong> · ${(run.ms / 1000).toFixed(1)} s · ${at}</span>`;
+}
+
+function taskCard(task: Task): string {
+  const c = state.config;
+  const t = TASKS[task];
+  const off = task === "shortlist" && c?.shortlistEnabled === false;
+  const current = (task === "shortlist" ? c?.shortlistModel : c?.model) ?? (task === "shortlist" ? "sonnet" : "opus");
+  const toggle = task === "shortlist"
+    ? `<select class="field task-toggle" data-setting="shortlistEnabled" aria-label="Draft tips">
+        <option value="true" ${!off ? "selected" : ""}>On</option>
+        <option value="false" ${off ? "selected" : ""}>Off</option>
+      </select>`
+    : "";
+  return `<div class="task${off ? " off" : ""}">
+      <div class="task-head">
+        <div><p class="eyebrow">${t.when}</p><h4>${t.title}</h4></div>
+        ${toggle}
+      </div>
+      <p class="subnote">${off
+        ? "Off: nothing is ranked or sent while you pick. The brief is still written when you lock in."
+        : t.budget}</p>
+      ${off ? "" : `<div class="task-model">${modelSelect(task, current)}${lastRun(task)}</div>`}
+    </div>`;
+}
+
+/** "pro" as Claude Code reports it, "Pro" as people say it; a cloud provider as is. */
+function planName(plan: string): string {
+  return /^[a-z]+$/.test(plan) && !["bedrock", "vertex", "foundry"].includes(plan)
+    ? plan.charAt(0).toUpperCase() + plan.slice(1)
+    : plan;
+}
+
+function claudePanel(): string {
+  const c = state.config;
+  const pill = claudePill(c?.claude);
+  const status = !isHosted
+    ? `<span class="pill warn">Browser preview</span>`
+    : `<span class="pill ${pill.tone}">${esc(pill.label)}</span>`;
+  const help = c && c.claude.state !== "ready" ? claudeHelp(c.claude) : null;
+  const who = c?.claude.state === "ready"
+    ? `Claude Code ${esc(c.claude.version ?? "")}${c.claude.plan ? ` on your ${esc(planName(c.claude.plan))} plan` : ""}`
+    : "Your own Claude Code";
+
+  return `<section class="panel span">
+      <div class="panel-head"><h3>Claude</h3>${status}
+        <button type="button" class="mini panel-meta" data-act="claude-check">Check again</button></div>
+      ${help ? `<p class="subnote"><strong>${help.title}.</strong> ${help.body}</p>` : ""}
+      <p class="subnote">${who} does two jobs, each on the model you pick for it. Every call counts against
+        your plan's usage limits; there is no key and no bill here. Each family runs on its newest model.</p>
+      ${c?.keyRetired
+        ? `<p class="subnote">An API key this app stored before was removed from this PC. You can delete the key itself
+            at <code>console.anthropic.com</code>.</p>`
+        : ""}
+      <div class="tasks">${taskCard("shortlist")}${taskCard("brief")}</div>
+    </section>`;
 }
 
 /* ── pool ────────────────────────────────────────────────────────────── */
@@ -164,12 +266,6 @@ export function settingsView(): string {
     ? `<p class="flash ${s.flashError ? "bad" : "good"}">${esc(s.flash)}</p>`
     : "";
 
-  const pill = claudePill(c?.claude);
-  const claudeStatus = !isHosted
-    ? `<span class="pill warn">Browser preview</span>`
-    : `<span class="pill ${pill.tone}">${esc(pill.label)}</span>`;
-  const help = c && c.claude.state !== "ready" ? claudeHelp(c.claude) : null;
-
   const onRole = state.live && state.assignedRole
     ? ` Right now the client has you on ${state.assignedRole.toLowerCase()}${state.autofilled ? ", autofilled" : ""}.`
     : "";
@@ -187,45 +283,21 @@ export function settingsView(): string {
     ${flash}
 
     <div class="panels">
-      <section class="panel">
-        <div class="panel-head"><h3>Claude</h3>${claudeStatus}</div>
-        ${help ? `<p class="subnote"><strong>${help.title}.</strong> ${help.body}</p>` : ""}
-        <p class="subnote">Counterpick runs your own Claude Code${c?.claude.version ? ` (${esc(c.claude.version)})` : ""},
-          signed in to your own Claude plan. Every shortlist and brief counts against that plan's usage limits;
-          there is no key and no bill here. Signing in and out happens in Claude Code, never in this app.</p>
-        ${c?.keyRetired
-          ? `<p class="subnote">An API key this app stored before was removed from this PC. You can delete the key itself
-              at <code>console.anthropic.com</code>.</p>`
-          : ""}
-        <div class="fieldrow"><button type="button" class="ghost" data-act="claude-check">Check again</button></div>
-      </section>
+      ${claudePanel()}
 
       <section class="panel">
-        <div class="panel-head"><h3>Draft</h3></div>
-        <div class="setting-row"><span class="k">Your role</span>
+        <div class="panel-head"><h3>Your role</h3></div>
+        <div class="setting-row"><span class="k">Default</span>
           <select class="field" data-setting="primaryRole" aria-label="Default role">
             ${ROLES.map((r) => `<option ${(c?.primaryRole ?? state.role) === r ? "selected" : ""}>${r}</option>`).join("")}
           </select></div>
         <p class="subnote">The default. In a draft the app follows the role the client assigns you, autofill
           included, and falls back to this role's pool when that one is empty.${onRole}</p>
-        <div class="setting-row"><span class="k">Draft tips</span>
-          <select class="field" data-setting="shortlistEnabled" aria-label="Draft tips">
-            <option value="true" ${c?.shortlistEnabled !== false ? "selected" : ""}>On · rank my pool every pick</option>
-            <option value="false" ${c?.shortlistEnabled === false ? "selected" : ""}>Off · matchup brief only</option>
-          </select></div>
-        ${c?.shortlistEnabled !== false
-          ? `<div class="setting-row"><span class="k">Shortlist</span>${modelSelect("shortlistModel", c?.shortlistModel ?? "sonnet")}</div>`
-          : ""}
-        <div class="setting-row"><span class="k">Brief</span>${modelSelect("model", c?.model ?? "opus")}</div>
-        <p class="subnote">${c?.shortlistEnabled === false
-          ? "Draft tips are off: nothing is sent while you pick. Once you lock, the brief on your lane and the enemy team is written as usual - the only call a game makes."
-          : "The shortlist has to land inside the pick timer and is redone as picks come in. The brief is read on the loading screen and can take its time. One-tricks can turn draft tips off and keep only the brief."}
-          Claude Code runs each family on its newest model.</p>
       </section>
 
-      ${poolPanel()}
-
       ${updatesPanel()}
+
+      ${poolPanel()}
 
       <section class="panel foot">
         <div class="panel-head"><h3>Housekeeping</h3></div>

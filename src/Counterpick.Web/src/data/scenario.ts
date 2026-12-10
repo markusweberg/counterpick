@@ -8,7 +8,7 @@
  * hidden.
  */
 
-import type { Champion, DraftState, Recommendation } from "../types";
+import type { AppConfigView, Champion, DraftState, Recommendation } from "../types";
 
 export const CHAMPIONS: Record<string, Champion> = {
   Gwen: { key: "Gwen", name: "Gwen", klass: "Skirmisher", splashPos: "50% 33%" },
@@ -296,4 +296,21 @@ export const SEED_RECORDS: Record<string, { wins: number; losses: number }> = {
   Camille: { wins: 4, losses: 5 },
   Malphite: { wins: 2, losses: 3 },
   Aatrox: { wins: 3, losses: 8 },
+};
+
+/** Settings in a plain browser: what a signed-in install on a Pro plan looks like mid-session. */
+export const PREVIEW_CONFIG: AppConfigView = {
+  claude: { state: "ready", version: "2.1.341", plan: "pro", detail: null },
+  keyRetired: false,
+  lastRuns: {
+    shortlist: { model: "claude-sonnet-5-5", ms: 8552, at: "2026-12-10T21:04:00Z" },
+    brief: { model: "claude-opus-5-5", ms: 29545, at: "2026-12-10T21:05:00Z" },
+  },
+  model: "opus",
+  shortlistModel: "sonnet",
+  shortlistEnabled: true,
+  primaryRole: "Top",
+  dataDragonVersion: "16.24.1",
+  roleRatesPatch: "16.3",
+  roleRatesSource: "cache",
 };
