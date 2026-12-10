@@ -419,6 +419,13 @@ app.addEventListener("click", (e) => {
     case "claude-check":
       void checkClaude().then(() => render(), (e) => console.error(e));
       return;
+    case "tips-on":
+      // The same switch as Settings > Draft tips, from where you notice it is off.
+      void call("config.set", { shortlistEnabled: "true" })
+        .then(() => reloadConfig())
+        .then(() => { render(); return rescore(true); })
+        .catch((e) => console.error(e));
+      return;
     case "reset-roles":
       state.draft.enemyRoles = { Darius: "Top", Nidalee: "Jungle" };
       break;

@@ -216,10 +216,11 @@ export function draftView(): string {
     body = `<div class="bar">
         <div>
           <p class="eyebrow">${poolLabel()} · draft tips off</p>
-          <p class="subnote">Nothing is ranked during the pick, so no calls are made until you lock.
-            The matchup brief is written then, as usual. Turn draft tips back on in Settings.</p>
+          <p class="subnote">Your pool is not ranked during the pick: no recommendations, and no calls
+            until you lock. The matchup brief is written then, as usual.</p>
         </div>
         <div class="bar-cta">
+          <button class="ghost" data-act="tips-on">Turn draft tips on</button>
           <button class="lock" data-act="lock">Lock in ${esc(champion(selected).name)}</button>
           ${state.lockError ? `<p class="subnote" style="color:var(--enemy)">${esc(state.lockError)}</p>` : ""}
         </div>
