@@ -44,6 +44,7 @@ public sealed class UpdateService
     private string? _error;
     private DateTimeOffset? _checkedAt;
     private bool _busy;
+    private bool _handedOver;
 
     public UpdateService(AppConfig config, Action<string, object?> emit)
     {
@@ -79,7 +80,11 @@ public sealed class UpdateService
     public void ApplyOnExit()
     {
         UpdateInfo? info;
-        lock (_gate) info = _pending;
+        lock (_gate)
+        {
+            info = _pending;
+            if (_handedOver) return; // Restart already set the updater waiting.
+        }
         if (info is null || Manager() is not { } mgr) return;
         try
         {
@@ -198,7 +203,11 @@ public sealed class UpdateService
         }
     }
 
-    /// <summary>Hand over to Update.exe: it swaps the install and relaunches the app.</summary>
+    /// <summary>
+    /// Set Update.exe waiting to swap the install and relaunch the app as soon as this
+    /// process exits. The caller then closes the window normally, so the shutdown backup
+    /// still runs - ApplyUpdatesAndRestart would end the process on the spot instead.
+    /// </summary>
     public void Restart()
     {
         UpdateInfo? info;
@@ -206,7 +215,8 @@ public sealed class UpdateService
         if (info is null || Manager() is not { } mgr)
             throw new InvalidOperationException("No update has been downloaded yet.");
         Trace.Write("update", $"restarting into {info.TargetFullRelease.Version}");
-        mgr.ApplyUpdatesAndRestart(info);
+        mgr.WaitExitThenApplyUpdates(info.TargetFullRelease, silent: true, restart: true);
+        lock (_gate) _handedOver = true;
     }
 
     /// <summary>True when the source is a GitHub repository rather than a folder or plain feed.</summary>

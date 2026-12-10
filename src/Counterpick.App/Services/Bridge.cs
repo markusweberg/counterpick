@@ -202,6 +202,14 @@ public sealed class Bridge
 
         "update.check" => _updates.CheckAsync(),
 
+        // The updater waits for this process; closing the window runs the shutdown backup
+        // and then lets it swap the install and start the new version.
+        "update.restart" => Run(() =>
+        {
+            _updates.Restart();
+            Host().Close();
+        }),
+
         // ── window ──────────────────────────────────────────────────────
         // The window is frameless, so the page draws the caption buttons and these three
         // are what they do. Dragging is not here: WindowChrome and the page's app-region

@@ -755,6 +755,31 @@ Check("success without structured_output is a failure",
 Check("any other error shows Claude Code's own words",
       Fails(1, """{ "is_error": true, "result": "You've reached your usage limit." }""")?.Contains("usage limit") == true);
 
+// ── the page and the host agree on every call ─────────────────────────────
+// A call the page makes with no case in Bridge.Dispatch fails as "Unknown method" and the
+// button just does nothing; update.restart was lost that way once.
+Console.WriteLine("\nbridge. every call the page makes has a handler");
+var repo = AppContext.BaseDirectory;
+while (repo is not null && !File.Exists(Path.Combine(repo, "Counterpick.sln"))) repo = Path.GetDirectoryName(repo);
+if (repo is null)
+{
+    Check("found the repository to read the sources from", false);
+}
+else
+{
+    var bridge = File.ReadAllText(Path.Combine(repo, "src", "Counterpick.App", "Services", "Bridge.cs"));
+    var handled = System.Text.RegularExpressions.Regex.Matches(bridge, "\"([a-zA-Z]+\\.[a-zA-Z]+)\"\\s*=>")
+        .Select(m => m.Groups[1].Value).ToHashSet();
+    var called = Directory.EnumerateFiles(Path.Combine(repo, "src", "Counterpick.Web", "src"), "*.ts", SearchOption.AllDirectories)
+        .SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f), "call(?:Or)?(?:<[^>]*>)?\\(\\s*\"([a-zA-Z]+\\.[a-zA-Z]+)\"")
+            .Select(m => m.Groups[1].Value))
+        .ToHashSet();
+    var missing = called.Except(handled).OrderBy(s => s).ToList();
+    Check($"all {called.Count} methods the page calls are handled", called.Count > 10 && missing.Count == 0,
+          string.Join(", ", missing));
+    Check("update.restart is among them", called.Contains("update.restart") && handled.Contains("update.restart"));
+}
+
 Console.WriteLine($"\n{passed} passed, {failed} failed");
 try { Directory.Delete(sandbox, recursive: true); } catch { /* sqlite may still hold handles */ }
 return failed == 0 ? 0 : 1;
