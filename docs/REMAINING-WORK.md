@@ -18,16 +18,16 @@ piece up cold.
 | Data panel | Done |
 | Champion catalog from Data Dragon | Done, cached per patch |
 | **Live draft from the League client** | Done, validated in a custom game and a real normal draft |
-| **Recommendations and briefs from Claude** | Done, seen in a real draft 2026-09-11: 8 shortlists and 2 briefs, about 9 cents |
-| Settings: API key, workspace id, role, models, pool editor | Done; pool editor rebuilt 2026-09-11 (full roster, click to toggle) |
+| **Recommendations and briefs from Claude** | Done, seen in a real draft 2026-09-11; moved to the player's own Claude Code 2026-12-10 |
+| Settings: Claude Code status, role, models, pool editor | Done; Claude panel replaced the API key panel 2026-12-10 |
 | **UI pass: Settings and Data as panels, dark title bar, app icon** | Done 2026-09-11 |
 | **Following the role the client assigns you** | Done 2026-09-11, tested against the fixtures; not yet seen in a live autofill |
 | **Enemy roles from play rates, confirmed by the running game** | Done 2026-09-11, seen live the same evening: every placement right, confirmed 8 s into loading |
 | Trace log under `%APPDATA%\Counterpick\logs` | Done: events, mapped drafts, Claude timings, raw payloads |
-| Tests | 168 checks, including real captured payloads, the play-rate snapshot and the key encryption |
+| Tests | 181 checks, including real captured payloads, the play-rate snapshot and Claude Code's output shapes |
 | **Installer and self-update** | Done 2026-09-12: Velopack, `tools/release.ps1`, Updates panel in Settings |
 | **Pool-blind picks: the best champion in the role, whatever you play** | Done 2026-09-12, in the same shortlist call; not yet seen in a live draft |
-| **Shareable: bring-your-own key, encrypted with DPAPI** | Done 2026-09-13; see "Decisions to revisit" and the README's "Sharing it" |
+| **Each player's own Claude plan through Claude Code** | Done 2026-12-10, replacing bring-your-own key; see [CLAUDE-CODE-MIGRATION.md](CLAUDE-CODE-MIGRATION.md). Not to be shared until Anthropic confirms |
 
 The worked example in `src/Counterpick.Web/src/data/scenario.ts` now only appears in a
 plain browser (`npm run dev` outside the app). Inside the app everything starts empty and
@@ -386,6 +386,9 @@ first is useful or just noise, and whether three is the right number.
 
 ## Decisions to revisit
 
+- **Superseded 2026-12-10:** Counterpick now runs each player's own Claude Code on their
+  own Claude plan; there is no key. See [CLAUDE-CODE-MIGRATION.md](CLAUDE-CODE-MIGRATION.md).
+  The original decision, kept for history:
 - **Sharing: everyone brings their own key.** Decided 2026-09-13. Friends install the same
   Setup, paste their own Anthropic key and pay for their own calls; no build carries a key
   and there is no backend. The key is encrypted with DPAPI (current user, app-specific
@@ -436,6 +439,8 @@ the reference for anything the live app should look like.
 | `Services/Lcu/DraftMapper.cs` | Session payload → `DraftPayload`, pure and tested |
 | `Services/Lcu/LcuWatcher.cs` | Poll, connect, reconnect with backoff, emit events |
 | `Services/ClaudeClient.cs` | Shortlist and brief calls, prompts, JSON schemas |
+| `Services/ClaudeCode.cs` | Runs the player's own claude.exe: clean environment, timeout, process-tree kill |
+| `Services/ClaudeCodeOutput.cs` | Reads Claude Code's JSON output and `claude auth status` |
 | `Services/Bridge.cs` | Async dispatch; `draft.subscribe`, `roles.infer`, `recs.request`, `brief.request`, `champions.list`, `config.set` |
 | `Web/src/session.ts` | Live draft handling, enemy-role placement, when to score, when the brief is safe to write, phase transitions |
 | `Web/src/champions.ts` | Champion lookup backed by the catalog |

@@ -12,7 +12,7 @@ dist/
 *.tsbuildinfo
 
 # ── Secrets ──────────────────────────────────────────
-# The Anthropic API key lives in user-local config, never in the repo.
+# Nothing secret belongs here; Claude sign-in lives in Claude Code, not this repo.
 appsettings.Local.json
 .env
 .env.*

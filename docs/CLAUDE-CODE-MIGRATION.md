@@ -154,8 +154,9 @@ cloud provider (Bedrock, Vertex, Foundry) for enterprise setups. For anything el
   client code on a Pro plan: shortlist in 8.6 s and brief in 29.5 s, both parsed. A
   cancelled call leaves no `claude.exe` running. Data tests cover the output shapes in
   `ClaudeCodeOutput.cs`.
-- **Phase 3: open.** `README.md` still describes API keys. Anthropic's policy confirmation
-  is still outstanding.
+- **Phase 3: docs done** (README, REMAINING-WORK). The one-time "your old key was
+  removed" note is in Settings. **Not released:** 1.1.0 waits for Anthropic's policy
+  confirmation, and the README tells people not to share it until then.
 
 ## Phase 1 - new client (`src/Counterpick.App/Services/ClaudeClient.cs`)
 

@@ -48,8 +48,32 @@ Skip the frontend step with `dotnet build -p:SkipFrontend=true`.
 
 Download **`Counterpick-win-Setup.exe`** from the
 [latest release](https://github.com/markusweberg/counterpick/releases/latest) and run it.
-That is the whole install: no runtime, no account, nothing to configure but your own API
-key under Settings.
+That is the whole install: no runtime and nothing to configure in Counterpick itself. The
+one thing it needs is [Claude Code](https://code.claude.com), installed and signed in to
+your own Claude plan (see [Claude](#claude)).
+
+### Claude
+
+Counterpick has no API key and makes no calls of its own. Every shortlist and brief runs
+through **your own Claude Code** (`claude -p`), signed in to **your own Claude plan** -
+Pro, Max, Team or Enterprise - so it counts against that plan's usage limits and there is
+nothing to pay per game. Set it up once:
+
+1. Install Claude Code from [code.claude.com](https://code.claude.com).
+2. Open a terminal **from the Start menu** - not one inside another app, which can lend
+   Claude Code its own connection - run `claude`, type `/login`, and choose your **Claude
+   account** (not a Console/API account).
+3. Check it with `claude auth status`: it should say `"loggedIn": true` and
+   `"authMethod": "claude.ai"`. Settings in Counterpick then shows **Ready**.
+
+Counterpick never signs you in and never sees a credential: it starts the unmodified
+`claude.exe` with a clean environment (`ANTHROPIC_*` and `CLAUDE*` variables removed,
+except an employer's Bedrock/Vertex/Foundry routing) from a folder of its own, and reads
+only `loggedIn`, `authMethod`, `apiProvider` and `subscriptionType` from `claude auth
+status`. A Console/API sign-in is refused on purpose, since it would bill an API account.
+If `claude.exe` is somewhere unusual, set `ClaudePath` in `config.json`. Why it works
+this way, and the timings it was measured at, are in
+[docs/CLAUDE-CODE-MIGRATION.md](docs/CLAUDE-CODE-MIGRATION.md).
 
 The app is packaged with [Velopack](https://velopack.io): a per-user install under
 `%LOCALAPPDATA%\Counterpick`, shortcuts on the desktop and in the Start Menu, an entry in
@@ -87,27 +111,22 @@ Updating never touches your data - not `%APPDATA%\Counterpick`, not
 
 ### Sharing it
 
+> **Hold off for now.** Running other people's Claude Code from a distributed app is our
+> reading of Anthropic's terms, not a confirmed answer. Get that confirmation (Phase 0 in
+> [docs/CLAUDE-CODE-MIGRATION.md](docs/CLAUDE-CODE-MIGRATION.md)) before sharing it.
+
 Send a friend the [releases page](https://github.com/markusweberg/counterpick/releases/latest)
-and they take it from there; the Setup is the only file they need. Each person uses
-**their own Anthropic API key** and pays for their own calls - about 10 cents a game (the
-first real draft cost 9).
+and they take it from there; the Setup is the only file they need. Each person needs
+**their own Claude plan and Claude Code**, set up as in [Claude](#claude); their games
+count against their plan, never yours.
 
-- They create a key at [console.anthropic.com](https://console.anthropic.com), add credit,
-  and **set a monthly spend limit** on it there. Then paste it under Settings.
-- **Never give anyone your key**, and never bake one into a build. Anything inside a desktop
-  app can be pulled out, and whoever has the key spends on its account without limit. A
-  build carries no key today - it is only ever typed into Settings - keep it that way.
-- The key is stored in `%APPDATA%\Counterpick\config.json` encrypted with Windows DPAPI
-  (`AppConfig.cs`): only the same Windows account on the same machine can read it. A
-  `config.json` copied to another PC or leaked through a backup carries an unreadable blob;
-  Settings then asks for the key again. A plain-text key left by an older build is
-  encrypted on the next launch.
-- The trace log under `%APPDATA%\Counterpick\logs` never contains the key, so a friend can
-  send you one for debugging. It does contain their draft payloads.
-
-If you ever want to pay for everyone instead, the key must move behind a small backend
-(a proxy that holds it, identifies each caller, and caps their usage). That is a different
-app; don't do it by shipping the key.
+- **Never share a Claude login**, and never put a token in a build or in `config.json`.
+  Counterpick only ever runs the player's own `claude.exe`, signed in by the player.
+- An API key stored by a version before 1.1 is removed from `config.json` on the first
+  launch, and Settings says so once. The key itself still works until it is deleted at
+  [console.anthropic.com](https://console.anthropic.com).
+- The trace log under `%APPDATA%\Counterpick\logs` holds no Claude credential or account
+  detail, so a friend can send you one for debugging. It does contain their draft payloads.
 
 ### Working on the UI
 
@@ -130,7 +149,7 @@ src/
     MainWindow.xaml(.cs)    Hosts WebView2; picks dev server vs packaged UI
     Services/
       AppPaths.cs           Where everything is written (%APPDATA%, notes in Documents)
-      AppConfig.cs          API key, models, primary role
+      AppConfig.cs          Models, primary role, optional ClaudePath
       Storage.cs            SQLite: your pool, notes and results
       BriefCache.cs         SQLite: Claude's briefs, disposable, separate file
       BackupService.cs      Snapshots, pruning, OneDrive mirror, restore
@@ -140,6 +159,8 @@ src/
       RoleInference.cs      Places the enemy side into roles, with a confidence
       OpenPool.cs           The champions played in a role this patch, for the pool-blind picks
       ClaudeClient.cs       The shortlist and brief calls, prompts and schemas
+      ClaudeCode.cs         Runs the player's own claude.exe: environment, timeout, kill
+      ClaudeCodeOutput.cs   Reads its JSON output and sign-in status
       Bridge.cs             The single JS <-> C# seam
       UpdateService.cs      Watches the release folder, downloads, offers a restart
       Lcu/                  League client listener: locator, client, mapper, watcher,
@@ -243,8 +264,8 @@ dotnet run --project tests/Counterpick.DataTests
 
 168 checks: the data-safety path (snapshots, WAL correctness, the OneDrive mirror,
 export, import idempotency, restore-without-loss, fresh-machine recovery, note editing
-and deletion, the separation between your notes and the disposable cache, the API key
-never written in the clear) plus the pure
+and deletion, the separation between your notes and the disposable cache, an old API
+key scrubbed from the config, and every shape Claude Code's output takes) plus the pure
 half of the League client listener (endpoint parsing, the champion catalog, and the
 session-to-draft mapper against a captured-shape payload, and the open field a role
 offers). They run
@@ -265,29 +286,31 @@ champions and art updates arrive without a rebuild.
 - **Live draft state** — the LCU (League Client Update) API on `127.0.0.1`, authenticated
   from the client's `lockfile`. This is the local client API, not the public Riot API,
   and needs no developer key.
-- **Recommendations and briefs** — the Claude API, prompted with your pool, the enemy
-  comp, the champions played in your role this patch, and your own saved notes.
+- **Recommendations and briefs** — Claude, through the player's own Claude Code
+  (`claude -p` with a JSON schema), prompted with your pool, the enemy comp, the champions
+  played in your role this patch, and your own saved notes.
 
 ## Decisions so far
 
-- Knowledge comes from the Claude API seasoned with the user's own notes, not from a
+- Knowledge comes from Claude seasoned with the user's own notes, not from a
   hand-authored matchup table or scraped community stats.
 - Desktop app with live LCU auto-detect, rather than typing the enemy picks in.
 - Briefs are cached per `(your champ, enemy champ, role)` so repeat matchups are instant
   and free; the pool can be pre-warmed against common opponents offline.
-- **Everyone brings their own API key.** There is no shared key and no backend; see
-  [Sharing it](#sharing-it). The key is encrypted with Windows DPAPI in `config.json`.
+- **Everyone uses their own Claude plan, through their own Claude Code.** No API key, no
+  shared account, no backend; see [Claude](#claude). Decided 2026-12-10, replacing
+  bring-your-own API key.
 
 ## Status
 
 Everything is built: the app opens, finds the League client when it is running, reads
 the draft live, ranks your pool through Claude, writes the brief when you lock, and
-manages its own storage. Settings holds the API key, your role, the models, and the
-champion pool per role.
+manages its own storage. Settings shows your Claude Code status, your role, the models,
+and the champion pool per role.
 
 The League client listener has been validated in a custom game and a real normal draft;
-captured payloads from both are test fixtures. The Claude calls are wired up but have
-not yet succeeded against a real key. The next priorities, in order, are in
+captured payloads from both are test fixtures. The Claude calls run through Claude Code
+and were checked live on 2026-12-10 (shortlist 8.6 s, brief 29.5 s). The next priorities, in order, are in
 **[docs/REMAINING-WORK.md](docs/REMAINING-WORK.md)**: have the app work out the enemy
 laner on its own, and a UI overhaul (the pool editor, the window chrome, the icon, and a
 design pass on the newer screens).
