@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private readonly ChampionCatalog _catalog = new();
     private readonly RoleRates _rates = new();
     private readonly ClaudeCode _cli;
+    private UpdateService? _updates;
     private readonly ClaudeClient _claude;
     private LcuWatcher? _watcher;
     private Bridge? _bridge;
@@ -130,14 +131,14 @@ public partial class MainWindow : Window
         // The watcher emits through the bridge, so the bridge has to exist first. Its
         // constructor takes the watcher, so the watcher gets a forwarding lambda.
         _watcher = new LcuWatcher(_catalog, (name, payload) => _bridge?.Emit(name, payload));
-        var updates = new UpdateService(_config, (name, payload) => _bridge?.Emit(name, payload));
-        _bridge = new Bridge(Web, _storage, _config, _backups, _briefs, _catalog, _watcher, _cli, _claude, _rates, updates);
+        _updates = new UpdateService(_config, (name, payload) => _bridge?.Emit(name, payload));
+        _bridge = new Bridge(Web, _storage, _config, _backups, _briefs, _catalog, _watcher, _cli, _claude, _rates, _updates);
         _watcher.Start();
 
-        // Fetch a newer version in the background so it is a one-click restart by the
-        // time you look. Only meaningful for an installed build; a bin/ build reports
-        // that and stops. A failure here is a line in Settings, never a dialog.
-        _ = Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ => updates.CheckAsync());
+        // Look for a newer release now and every half hour, download it in the background,
+        // and install it when the window closes (OnClosed). Only meaningful for an installed
+        // build; a bin/ build reports that and stops. A failure is a line in Settings.
+        _updates.StartPolling();
 
         // Warm the play-rate table so the first enemy pick is placed without waiting on
         // the network. Any failure falls back to the bundled snapshot inside the loader.
@@ -225,6 +226,7 @@ public partial class MainWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _watcher?.Dispose();
+        _updates?.ApplyOnExit();
         try
         {
             _backups.SnapshotIfChanged("shutdown");

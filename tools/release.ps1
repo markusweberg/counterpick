@@ -3,6 +3,10 @@
   Build, version and pack a Counterpick release, and optionally publish it to GitHub.
 
 .DESCRIPTION
+  Normally you do not run this: every push to main is released by
+  .github/workflows/release.yml. This is the fallback, and the way to pack a build that
+  updates from a local folder for testing.
+
   One command from a clean checkout to an installer:
 
     .\tools\release.ps1              bump the patch version and pack it locally

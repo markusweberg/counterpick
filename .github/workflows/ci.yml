@@ -1,0 +1,45 @@
+# Build and test pull requests and pushes to other branches: the frontend, the WPF app
+# and the data tests. Windows only, like the app. Main is built and tested by
+# release.yml on every push, before it publishes.
+name: CI
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: src/Counterpick.Web/package-lock.json
+
+      - name: Install frontend packages
+        working-directory: src/Counterpick.Web
+        run: npm ci
+
+      # Builds the frontend too (tsc + vite), through the csproj's BuildFrontend target.
+      - name: Build the app
+        run: dotnet build src/Counterpick.App -c Release --nologo
+
+      - name: Data tests
+        run: dotnet run --project tests/Counterpick.DataTests -c Release --nologo

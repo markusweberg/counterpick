@@ -115,7 +115,7 @@ function updateLine(): string {
     case "downloading":
       return `Downloading ${esc(u.available ?? "")} · ${u.progress}%`;
     case "ready":
-      return `Version ${esc(u.available ?? "")} is downloaded. Restart to switch to it; your notes and settings stay where they are.`;
+      return `Version ${esc(u.available ?? "")} is downloaded and installs when you close Counterpick. Restart now to switch straight away; your notes and settings stay where they are.`;
     case "up-to-date":
       return `Up to date${u.checkedAt ? `, checked ${new Date(u.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}.`;
     case "error":

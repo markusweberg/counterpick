@@ -17,7 +17,12 @@ namespace Counterpick.App.Services;
 /// from a download keeps updating from the same place with no account and no token. It
 /// can equally be a folder - the one <c>tools/release.ps1</c> packs into - which is how a
 /// release is tried before it is published. Either way it is baked into the build by the
-/// release script; <see cref="AppConfig.UpdateSource"/> overrides it per machine.
+/// release workflow (or script); <see cref="AppConfig.UpdateSource"/> overrides it per machine.
+///
+/// Fully automatic: it checks on startup and every half hour, downloads in the background,
+/// and installs when the app is closed, so the next launch is the new version. It never
+/// restarts on its own - that could land in the middle of a champ select - but Settings
+/// offers a restart for anyone who wants the update straight away.
 ///
 /// A build run from bin/ or from Visual Studio is not installed and cannot be updated in
 /// place. It still reports its version, and says why the buttons are inert.
@@ -44,6 +49,48 @@ public sealed class UpdateService
     {
         _config = config;
         _emit = emit;
+    }
+
+    /// <summary>How often a running app looks for a release. GitHub allows 60 unauthenticated calls an hour.</summary>
+    private static readonly TimeSpan PollEvery = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Check shortly after startup, then every <see cref="PollEvery"/> for as long as the app
+    /// runs. A build folder or a missing source stops after the first look.
+    /// </summary>
+    public void StartPolling()
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            using var timer = new PeriodicTimer(PollEvery);
+            do
+            {
+                await CheckAsync();
+                if (Manager() is not { IsInstalled: true }) return;
+            } while (await timer.WaitForNextTickAsync());
+        });
+    }
+
+    /// <summary>
+    /// Called as the app closes: a downloaded update is installed once this process has
+    /// exited, silently and without relaunching. Nothing pending, nothing happens.
+    /// </summary>
+    public void ApplyOnExit()
+    {
+        UpdateInfo? info;
+        lock (_gate) info = _pending;
+        if (info is null || Manager() is not { } mgr) return;
+        try
+        {
+            Trace.Write("update", $"installing {info.TargetFullRelease.Version} on exit");
+            mgr.WaitExitThenApplyUpdates(info.TargetFullRelease, silent: true, restart: false);
+        }
+        catch (Exception ex)
+        {
+            // Still downloaded; the next run finds it again and tries on its next exit.
+            Trace.Write("update", $"could not hand over to the updater: {ex.Message}");
+        }
     }
 
     /// <summary>"1.2.3" from the assembly, without the +commit suffix the SDK appends.</summary>
@@ -120,6 +167,15 @@ public sealed class UpdateService
             }
 
             var target = info.TargetFullRelease.Version.ToString();
+            lock (_gate)
+            {
+                // Already downloaded on an earlier check: nothing new to fetch.
+                if (_pending is not null && _pending.TargetFullRelease.Version.ToString() == target)
+                {
+                    _checkedAt = DateTimeOffset.Now;
+                    return View();
+                }
+            }
             Trace.Write("update", $"{target} available in {Source}, downloading");
             Set("downloading", available: target, progress: 0, checkedAt: DateTimeOffset.Now);
 
@@ -127,7 +183,7 @@ public sealed class UpdateService
 
             lock (_gate) _pending = info;
             Set("ready", progress: 100);
-            Trace.Write("update", $"{target} downloaded, waiting for restart");
+            Trace.Write("update", $"{target} downloaded, installs on exit");
             return View();
         }
         catch (Exception ex)

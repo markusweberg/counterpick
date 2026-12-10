@@ -1,0 +1,115 @@
+# Every push to main that touches the app becomes a published release, and every
+# installed copy picks it up on its own (UpdateService: checks every half hour, installs
+# when the app closes).
+#
+#   1. Version: major.minor from <Version> in Counterpick.App.csproj, patch = this
+#      workflow's run number, so every release is newer than the last with no commit
+#      back. Bump major or minor in the csproj by hand; never lower them.
+#   2. Builds and runs the data tests. A failure publishes nothing.
+#   3. Publishes self-contained win-x64 with the GitHub repo baked in as the update source.
+#   4. Pulls the previous release so vpk can build a delta, then packs.
+#   5. Uploads and publishes the GitHub Release, tagged v<version> on the pushed commit.
+#
+# Docs-only pushes are skipped. To hold releases back, disable this workflow in the
+# repository's Actions tab; Run workflow there releases main on demand.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'prototype/**'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VPK_VERSION: 1.2.0   # keep in step with the Velopack package in Counterpick.App.csproj
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Work out the version
+        id: version
+        run: |
+          $xml = Get-Content src/Counterpick.App/Counterpick.App.csproj -Raw
+          if ($xml -notmatch '<Version>(\d+)\.(\d+)\.\d+</Version>') { throw 'No <Version>x.y.z</Version> in the csproj' }
+          $version = "$($Matches[1]).$($Matches[2]).${{ github.run_number }}"
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw "v$version is already released. Bump major or minor in the csproj." }
+          $global:LASTEXITCODE = 0
+          Write-Host "Releasing $version"
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: src/Counterpick.Web/package-lock.json
+
+      - name: Install frontend packages
+        working-directory: src/Counterpick.Web
+        run: npm ci
+
+      - name: Data tests
+        run: dotnet run --project tests/Counterpick.DataTests -c Release --nologo
+
+      - name: Publish
+        run: >
+          dotnet publish src/Counterpick.App/Counterpick.App.csproj -c Release -r win-x64 --self-contained
+          -o artifacts/publish "-p:UpdateSource=${{ github.server_url }}/${{ github.repository }}"
+          -p:Version=${{ steps.version.outputs.version }} --nologo
+
+      - name: Install vpk
+        run: dotnet tool install -g vpk --version $env:VPK_VERSION
+
+      # The previous release's full package, so vpk pack can write a delta: installed copies
+      # then download only what changed. A first release has nothing to fetch.
+      - name: Fetch the previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force artifacts/releases | Out-Null
+          vpk download github --repoUrl "${{ github.server_url }}/${{ github.repository }}" --token $env:GH_TOKEN -o artifacts/releases
+          if ($LASTEXITCODE) { Write-Warning 'No previous release fetched; packing without a delta.'; $global:LASTEXITCODE = 0 }
+
+      - name: Pack
+        run: >
+          vpk pack -u Counterpick -v ${{ steps.version.outputs.version }} -p artifacts/publish -e Counterpick.exe
+          -o artifacts/releases --packTitle Counterpick --packAuthors "Markus Weberg"
+          --icon src/Counterpick.App/Resources/counterpick.ico
+
+      - name: Upload to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          vpk upload github -o artifacts/releases --repoUrl "${{ github.server_url }}/${{ github.repository }}"
+          --token $env:GH_TOKEN --publish true --tag v${{ steps.version.outputs.version }}
+          --targetCommitish ${{ github.sha }}
+          --releaseName "Counterpick ${{ steps.version.outputs.version }}"
+
+      # The installer and packages, also attached to the run, for a look before or after.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: counterpick-${{ steps.version.outputs.version }}
+          path: artifacts/releases/Counterpick-*
+          retention-days: 14

@@ -90,16 +90,30 @@ version. Settings also has Check for updates, the current version, and where rel
 read from. A build started from `bin/` or Visual Studio is not an install, so it cannot
 update itself; Settings says so.
 
-### Cutting a release
+### Releases and updates
 
-```
-.\tools\release.ps1 -Publish
-```
+**Every push to `main` that changes the app is released automatically**, and every
+installed copy updates itself:
 
-It bumps the patch number in the `.csproj` (or takes `-Version 1.2.0`), publishes a
-self-contained build, packs it into `artifacts\releases`, commits and pushes the version
-bump, and uploads the result to GitHub as a release tagged `v1.2.0`. Needs the GitHub CLI
-logged in (`gh auth login`) or `GITHUB_TOKEN` set.
+- [`.github/workflows/release.yml`](.github/workflows/release.yml) builds on a Windows
+  runner, runs the data tests, packs with Velopack (with a small delta from the previous
+  release) and publishes a GitHub Release. A failing test publishes nothing. Pushes that
+  only touch Markdown, `docs/` or `prototype/` are skipped.
+- The version is major.minor from `<Version>` in `Counterpick.App.csproj` plus the
+  workflow's run number as the patch: `1.1.1`, `1.1.2`, ... Nothing is committed back.
+  Bump major or minor in the csproj by hand when you want to, never down.
+- The installed app checks GitHub at startup and every 30 minutes, downloads a new
+  release in the background, and **installs it when you close Counterpick**, so the next
+  launch is the new version. It never restarts by itself mid-session (that could be
+  mid-draft); Settings > Updates has a restart button for anyone who wants it now.
+- To pause releases, disable the Release workflow in the repository's Actions tab. Its
+  **Run workflow** button releases `main` on demand.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds and tests pull requests
+  and other branches.
+
+`.\tools\release.ps1` is the manual fallback: it bumps the csproj patch, packs locally,
+and with `-Publish` uploads from this machine (needs `gh auth login`). It refuses a version
+that is already released.
 
 Leave off `-Publish` to pack without publishing. That build updates from
 `artifacts\releases` rather than from GitHub, which is how you install and try a release
